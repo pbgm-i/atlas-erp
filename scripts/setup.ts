@@ -6,7 +6,7 @@
  */
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { databaseUrl, isPostgresUrl } from "../prisma/database-target";
+import { assertDeployableDatabase, databaseUrl, isPostgresUrl } from "../prisma/database-target";
 
 const root = path.resolve(import.meta.dirname, "..");
 const reset = process.argv.includes("--reset");
@@ -19,6 +19,13 @@ function run(label: string, args: string[]) {
     console.error(`\n✖ Échec : ${label}. Lisez le message ci-dessus.`);
     process.exit(res.status ?? 1);
   }
+}
+
+try {
+  assertDeployableDatabase();
+} catch (err) {
+  console.error(`\n✖ ${(err as Error).message}`);
+  process.exit(1);
 }
 
 if (isPostgresUrl(databaseUrl())) {

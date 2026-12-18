@@ -19,14 +19,20 @@ export function databaseUrl(): string {
   const candidates = [process.env.DATABASE_URL, process.env.POSTGRES_URL, process.env.DATABASE_URL_UNPOOLED];
   const postgres = candidates.find((u): u is string => !!u && isPostgresUrl(u));
   if (postgres) return postgres;
-  if (process.env.VERCEL) {
-    // En ligne, SQLite ne peut pas fonctionner (disque non persistant) : on s'arrête avec une explication.
+  return process.env.DATABASE_URL ?? DEFAULT_SQLITE_URL;
+}
+
+/**
+ * En ligne (Vercel), SQLite ne peut pas fonctionner (disque non persistant).
+ * Appelé par le script d'installation : s'arrête avec une explication si aucune base PostgreSQL n'est connectée.
+ */
+export function assertDeployableDatabase(): void {
+  if (process.env.VERCEL && !isPostgresUrl(databaseUrl())) {
     throw new Error(
-      "Aucune base PostgreSQL trouvée. Dans Vercel : Storage → ajoutez une base (Prisma Postgres ou Neon) " +
-        "et connectez-la au projet, puis redéployez.",
+      "Aucune base PostgreSQL n'est connectée au projet Vercel. " +
+        "Ouvrez le projet → onglet Storage → Prisma Postgres (ou Neon) → Connect, puis relancez le déploiement (Redeploy).",
     );
   }
-  return process.env.DATABASE_URL ?? DEFAULT_SQLITE_URL;
 }
 
 export function isPostgresUrl(url: string): boolean {
