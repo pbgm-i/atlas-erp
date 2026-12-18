@@ -1,0 +1,72 @@
+# CLAUDE.md — Règles du projet ATLAS ERP
+
+Projet étudiant BUT GEA : un ERP inspiré d'Odoo, plus simple à prendre en main, avec son mode d'emploi intégré (Atlas Academy, interactif et en 3D).
+Spécification complète : `PROMPT_ATLAS_ERP.md` (fournie par l'utilisateur). Plan détaillé : `docs/phase0/PLAN.md`.
+
+## Les deux règles qui passent avant tout
+
+1. **Tout est connecté** : une action a des conséquences exactes dans tous les modules concernés ; aucune donnée saisie deux fois.
+2. **Tout est fonctionnel** : aucun faux bouton, aucune page « en construction », aucune donnée codée en dur dans l'UI.
+   Entre ajouter une fonctionnalité et rendre une existante réellement fonctionnelle, **choisir la seconde**.
+
+## Stack (ne pas changer sans accord)
+
+Next.js 16 (App Router, Server Actions) · TypeScript strict, pas de `any` · Prisma 7 + SQLite (adaptateur better-sqlite3) · Zod 4 · Tailwind 4 + shadcn/ui + Lucide · react-hook-form · TanStack Table · Recharts · React Three Fiber + drei · Framer Motion · @react-pdf/renderer · Vitest + Playwright · ESLint + Prettier.
+
+## Architecture (à respecter strictement)
+
+- Chaîne d'appel : `composant → Server Action (src/server/actions) → service (src/server/services) → Prisma`.
+  **Aucune logique métier dans les composants.** Un composant n'importe jamais `server/services` ni `server/db`.
+- **Une seule source de vérité** : stock calculé depuis les mouvements, CA depuis les factures, solde client depuis les écritures 411.
+- Les champs suffixés `…Cache` (et la table `StockLevel`) sont **dérivés** : écrits uniquement par le service propriétaire, dans la même transaction que l'opération source, et recontrôlés par la page Santé.
+- Toute action multi-modules = **un service, une `prisma.$transaction`**. Si une étape échoue, rien n'est écrit.
+- Chaque service écrit : `AuditLog`, `DocumentLink`, `DomainEvent` (types dans `src/server/events/types.ts`). Les abonnés s'exécutent dans la même transaction.
+- **Aperçu d'impact** : chaque action importante a sa fonction `preview…()` qui réutilise **le même calcul** que l'action (plan d'opérations), sans écrire.
+- Documents comptabilisés : **jamais supprimés**. Annulation par avoir ou écriture d'extourne. Toute écriture doit être équilibrée, sinon la transaction échoue.
+- Références lisibles via `Sequence` : `DEV, CMD, BL, FAC, AVO, BCF, REC, PAI, ECR, PRJ, DRA, INV, FFO, BUL, TVA` + `-AAAA-NNNN`. Le numéro `FAC` est attribué à la comptabilisation.
+- Pour passer à PostgreSQL : changer `provider` dans `prisma/schema.prisma` et l'adaptateur dans `src/server/db.ts` (seul fichier concerné).
+
+## Conventions
+
+- Montants en **centimes (Int)**, quantités en unités entières, durées en minutes, taux en points de base (2000 = 20 %).
+- 100 % français dans l'UI : montants `1 234,56 €`, dates `JJ/MM/AAAA`. Vocabulaire simple (pas de « picking », « move line »…).
+- Messages d'erreur en français clair, qui disent **quoi faire** (classe `BusinessError` avec `hint`).
+- Code **commenté en français** sur les parties métier (comptabilité, CUMP, flux).
+- Éléments ciblés par les tutoriels : attribut `data-tour="…"`.
+- Contenu pédagogique uniquement dans `content/academy/` (MDX), source unique pour carte 3D, tutoriels, aide, Ctrl+K et guide PDF.
+- Commits petits et clairs, **en français**.
+
+## Commandes
+
+```
+npm install
+npm run setup       # migrations + données de démo
+npm run dev         # http://localhost:3000
+npm run test        # Vitest
+npm run test:e2e    # Playwright
+npm run check       # lint + types + tests : doit passer avant chaque fin de phase
+npm run reset-demo
+```
+
+## Méthode de travail
+
+- Phase par phase (voir le tableau §11 de la spécification). En fin de phase : `npm run check`, corrections, commit, résumé court.
+- Ne pas passer à la phase suivante si quelque chose est cassé.
+- Consigne ambiguë ou contradictoire → **demander** à l'utilisateur. Fonctionnalité trop lourde → proposer une version réduite mais réellement fonctionnelle.
+- Tenir ce fichier à jour (section « État d'avancement »).
+
+## État d'avancement
+
+| Phase | Statut |
+|---|---|
+| 0. Plan | ✅ rédigé (`docs/phase0/`), **en attente de validation** |
+| 1. Socle | à faire |
+| 2. Tiers, catalogue, CRM, ventes | à faire |
+| 3. Stock & achats | à faire |
+| 4. Facturation & comptabilité | à faire |
+| 5. RH & projets | à faire |
+| 6. Tableaux de bord & recherche | à faire |
+| 7. Atlas Academy | à faire |
+| 8. 3D | à faire |
+| 9. Données de démo & finitions | à faire |
+| 10. Recette finale | à faire |
