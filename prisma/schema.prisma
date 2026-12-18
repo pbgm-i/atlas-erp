@@ -1,0 +1,1331 @@
+// =============================================================================
+// ATLAS ERP — Schéma Prisma (validé en phase 0)
+// -----------------------------------------------------------------------------
+// Conventions :
+//  - Montants en CENTIMES (Int, suffixe `Cents`) : jamais de Float pour l'argent.
+//  - Quantités en Int (unités entières). Durées en MINUTES (Int).
+//  - Taux en POINTS DE BASE (Int, suffixe `Bp`) : 2000 = 20,00 %.
+//  - Les champs suffixés `Cache` sont des valeurs DÉRIVÉES : elles ne sont
+//    écrites QUE par le service propriétaire, dans la même transaction que
+//    l'opération source, et sont recontrôlées par la page « Santé du système ».
+//  - Références lisibles (`ref`) uniques, générées par la table Sequence.
+//  - Liens génériques (commentaires, pièces jointes, événements, liens entre
+//    documents) via le couple (entityType, entityId).
+// =============================================================================
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite" // passer à "postgresql" ici (+ l'adaptateur dans src/server/db.ts)
+}
+
+// =============================================================================
+// SOCLE
+// =============================================================================
+
+model Company {
+  id                      String   @id @default(cuid())
+  name                    String
+  legalForm               String   @default("SAS")
+  siret                   String
+  vatNumber               String // TVA intracommunautaire
+  addressLine1            String
+  addressLine2            String?
+  postalCode              String
+  city                    String
+  country                 String   @default("France")
+  email                   String?
+  phone                   String?
+  currency                String   @default("EUR")
+  logoPath                String?
+  fiscalYearStartMonth    Int      @default(1) // 1 = janvier
+  defaultPaymentTermDays  Int      @default(30)
+  latePenaltyRateBp       Int      @default(1215) // taux pénalités de retard (mention obligatoire)
+  recoveryFeeCents        Int      @default(4000) // indemnité forfaitaire 40 €
+  employeeContribRateBp   Int      @default(2200) // cotisations salariales forfaitaires
+  employerContribRateBp   Int      @default(4200) // cotisations patronales forfaitaires
+  onboardingCompleted     Boolean  @default(false) // assistant de démarrage
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+}
+
+enum RoleCode {
+  ADMIN
+  DIRIGEANT
+  COMMERCIAL
+  MAGASINIER
+  ACHETEUR
+  COMPTABLE
+  RH
+  CHEF_PROJET
+}
+
+model User {
+  id               String    @id @default(cuid())
+  email            String    @unique
+  name             String
+  passwordHash     String
+  isActive         Boolean   @default(true)
+  theme            String    @default("system") // light | dark | system
+  reduceMotion     Boolean   @default(false)
+  academyRole      RoleCode? // rôle choisi à la 1re connexion (parcours Academy)
+  employeeId       String?   @unique
+  employee         Employee? @relation(fields: [employeeId], references: [id])
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  roles            UserRole[]
+  sessions         Session[]
+  notifications    Notification[]
+  savedViews       SavedView[]
+  academyProgress  AcademyProgress[]
+  quizAttempts     QuizAttempt[]
+  badges           UserBadge[]
+  ownedOpportunities Opportunity[] @relation("OpportunitySalesperson")
+  assignedActivities Activity[]    @relation("ActivityAssignee")
+}
+
+model UserRole {
+  userId String
+  role   RoleCode
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, role])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique // on ne stocke jamais le jeton en clair
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Sequence {
+  id         String @id @default(cuid())
+  code       String // DEV, CMD, BL, FAC, AVO, BCF, REC, PAI, ECR, PRJ, DRA, INV, FFO, BUL, TVA, CLI, FOU, ART
+  year       Int
+  nextNumber Int    @default(1)
+
+  @@unique([code, year])
+}
+
+model DomainEvent {
+  id         String   @id @default(cuid())
+  type       String // ex. "order.confirmed" (liste typée dans src/server/events/types.ts)
+  entityType String
+  entityId   String
+  payload    Json
+  actorId    String? // utilisateur à l'origine (sert à valider les tutoriels)
+  occurredAt DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([type, occurredAt])
+  @@index([actorId, occurredAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String // CREATE | UPDATE | DELETE | POST | CANCEL...
+  entityType String
+  entityId   String
+  before     Json?
+  after      Json?
+  at         DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([at])
+}
+
+model DocumentLink {
+  id        String   @id @default(cuid())
+  fromType  String
+  fromId    String
+  toType    String
+  toId      String
+  relation  String // "a généré", "facture", "règle", "annule", "reliquat de"...
+  createdAt DateTime @default(now())
+
+  @@unique([fromType, fromId, toType, toId, relation])
+  @@index([fromType, fromId])
+  @@index([toType, toId])
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String?
+  link      String? // URL interne de l'enregistrement concerné
+  eventId   String? // DomainEvent d'origine
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt])
+}
+
+model Attachment {
+  id         String   @id @default(cuid())
+  entityType String
+  entityId   String
+  fileName   String
+  mimeType   String
+  sizeBytes  Int
+  storagePath String // fichier stocké dans /storage (hors base)
+  uploadedById String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+}
+
+model Comment {
+  id         String           @id @default(cuid())
+  entityType String
+  entityId   String
+  authorId   String
+  body       String
+  createdAt  DateTime         @default(now())
+  mentions   CommentMention[]
+
+  @@index([entityType, entityId])
+}
+
+model CommentMention {
+  commentId String
+  userId    String
+  comment   Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@id([commentId, userId])
+}
+
+model SavedView {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  module    String // "sales.orders", "stock.moves"...
+  name      String
+  state     Json // filtres, tri, colonnes visibles
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, module])
+}
+
+// =============================================================================
+// TIERS
+// =============================================================================
+
+enum PartnerKind {
+  CUSTOMER
+  SUPPLIER
+  BOTH
+}
+
+model Partner {
+  id                String      @id @default(cuid())
+  ref               String      @unique // CLI-0001 / FOU-0001
+  kind              PartnerKind
+  isCompany         Boolean     @default(true)
+  name              String
+  siret             String?
+  vatNumber         String?
+  email             String?
+  phone             String?
+  addressLine1      String?
+  postalCode        String?
+  city              String?
+  country           String      @default("France")
+  paymentTermDays   Int         @default(30)
+  customerAccountId String?     @unique // 411xxx créé automatiquement
+  supplierAccountId String?     @unique // 401xxx créé automatiquement
+  customerAccount   Account?    @relation("PartnerCustomerAccount", fields: [customerAccountId], references: [id])
+  supplierAccount   Account?    @relation("PartnerSupplierAccount", fields: [supplierAccountId], references: [id])
+  isArchived        Boolean     @default(false)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  contacts          Contact[]
+  leads             Lead[]
+  opportunities     Opportunity[]
+  quotes            Quote[]
+  salesOrders       SalesOrder[]
+  invoices          Invoice[]
+  creditNotes       CreditNote[]
+  purchaseOrders    PurchaseOrder[]
+  supplierInvoices  SupplierInvoice[]
+  payments          Payment[]
+  projects          Project[]
+  suppliedProducts  Product[]   @relation("ProductMainSupplier")
+  deliveries        Delivery[]
+  receipts          Receipt[]
+  journalLines      JournalEntryLine[]
+
+  @@index([kind])
+  @@index([name])
+}
+
+model Contact {
+  id        String   @id @default(cuid())
+  partnerId String
+  partner   Partner  @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  name      String
+  jobTitle  String?
+  email     String?
+  phone     String?
+  isPrimary Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+// =============================================================================
+// CRM
+// =============================================================================
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  CONVERTED
+  LOST
+}
+
+model Lead {
+  id              String       @id @default(cuid())
+  title           String
+  contactName     String
+  companyName     String?
+  email           String?
+  phone           String?
+  source          String // site web, salon, recommandation...
+  status          LeadStatus   @default(NEW)
+  score           Int          @default(0) // 0..100
+  partnerId       String?
+  partner         Partner?     @relation(fields: [partnerId], references: [id])
+  opportunityId   String?      @unique // renseigné à la conversion
+  opportunity     Opportunity? @relation(fields: [opportunityId], references: [id])
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+}
+
+model PipelineStage {
+  id               String        @id @default(cuid())
+  name             String
+  position         Int
+  probabilityBp    Int // probabilité par défaut de l'étape
+  isWon            Boolean       @default(false)
+  isLost           Boolean       @default(false)
+  opportunities    Opportunity[]
+}
+
+model Opportunity {
+  id                   String        @id @default(cuid())
+  title                String
+  partnerId            String
+  partner              Partner       @relation(fields: [partnerId], references: [id])
+  stageId              String
+  stage                PipelineStage @relation(fields: [stageId], references: [id])
+  expectedAmountCents  Int
+  probabilityBp        Int
+  expectedCloseDate    DateTime?
+  salespersonId        String?
+  salesperson          User?         @relation("OpportunitySalesperson", fields: [salespersonId], references: [id])
+  position             Int           @default(0) // ordre dans la colonne Kanban
+  closedAt             DateTime?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+  lead                 Lead?
+  quotes               Quote[]
+
+  @@index([stageId])
+}
+
+enum ActivityType {
+  CALL
+  EMAIL
+  MEETING
+  TASK
+  DEADLINE
+}
+
+model Activity {
+  id          String       @id @default(cuid())
+  type        ActivityType
+  subject     String
+  notes       String?
+  dueAt       DateTime
+  doneAt      DateTime?
+  assigneeId  String
+  assignee    User         @relation("ActivityAssignee", fields: [assigneeId], references: [id])
+  entityType  String // lien vers n'importe quel document
+  entityId    String
+  remindedAt  DateTime? // rappel déjà envoyé (notification)
+  createdAt   DateTime     @default(now())
+
+  @@index([assigneeId, doneAt, dueAt])
+  @@index([entityType, entityId])
+}
+
+// =============================================================================
+// CATALOGUE
+// =============================================================================
+
+enum ProductType {
+  STOCKABLE // suivi en stock (mouvements, CUMP)
+  CONSUMABLE // acheté/vendu sans suivi de stock
+  SERVICE // prestation (déclenche un projet à la commande)
+}
+
+model TaxRate {
+  id        String    @id @default(cuid())
+  name      String // "TVA 20 %"
+  rateBp    Int // 2000, 1000, 550, 0
+  isActive  Boolean   @default(true)
+  products  Product[]
+}
+
+model ProductCategory {
+  id       String    @id @default(cuid())
+  name     String    @unique
+  color    String?
+  products Product[]
+}
+
+model Product {
+  id                  String          @id @default(cuid())
+  ref                 String          @unique // ART-0001 ou code saisi
+  name                String
+  description         String?
+  type                ProductType
+  unit                String          @default("unité") // unité, heure, bidon...
+  salePriceCents      Int // prix de vente HT
+  standardCostCents   Int             @default(0) // coût de référence (consommables, services)
+  avgCostCentsCache   Int             @default(0) // CUMP courant (stockables) — écrit par stockService
+  taxRateId           String
+  taxRate             TaxRate         @relation(fields: [taxRateId], references: [id])
+  categoryId          String?
+  category            ProductCategory? @relation(fields: [categoryId], references: [id])
+  reorderThreshold    Int             @default(0) // seuil de réapprovisionnement
+  reorderQuantity     Int             @default(0) // quantité à commander
+  mainSupplierId      String?
+  mainSupplier        Partner?        @relation("ProductMainSupplier", fields: [mainSupplierId], references: [id])
+  supplierLeadDays    Int             @default(7)
+  defaultLocationId   String?
+  defaultLocation     Location?       @relation(fields: [defaultLocationId], references: [id])
+  isArchived          Boolean         @default(false)
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  stockMoves          StockMove[]
+  stockLevels         StockLevel[]
+  reservations        StockReservation[]
+
+  @@index([type])
+  @@index([name])
+}
+
+// =============================================================================
+// VENTES
+// =============================================================================
+
+enum QuoteStatus {
+  DRAFT
+  SENT
+  CONFIRMED // transformé en commande
+  CANCELLED
+  EXPIRED
+}
+
+model Quote {
+  id              String      @id @default(cuid())
+  ref             String      @unique // DEV-2026-0001
+  partnerId       String
+  partner         Partner     @relation(fields: [partnerId], references: [id])
+  opportunityId   String?
+  opportunity     Opportunity? @relation(fields: [opportunityId], references: [id])
+  status          QuoteStatus @default(DRAFT)
+  issueDate       DateTime    @default(now())
+  validUntil      DateTime
+  notes           String?
+  globalDiscountBp Int        @default(0)
+  // Totaux dérivés des lignes (recalculés par salesService à chaque modification)
+  totalHtCentsCache  Int      @default(0)
+  totalTvaCentsCache Int      @default(0)
+  totalTtcCentsCache Int      @default(0)
+  createdById     String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  lines           QuoteLine[]
+  salesOrder      SalesOrder?
+}
+
+model QuoteLine {
+  id             String  @id @default(cuid())
+  quoteId        String
+  quote          Quote   @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  productId      String
+  description    String
+  quantity       Int
+  unitPriceCents Int
+  discountBp     Int     @default(0)
+  taxRateBp      Int // taux figé au moment de la saisie
+  position       Int
+}
+
+enum SalesOrderStatus {
+  CONFIRMED
+  PARTIALLY_DELIVERED
+  DELIVERED
+  INVOICED // entièrement facturée
+  CANCELLED
+}
+
+model SalesOrder {
+  id              String           @id @default(cuid())
+  ref             String           @unique // CMD-2026-0001
+  partnerId       String
+  partner         Partner          @relation(fields: [partnerId], references: [id])
+  quoteId         String?          @unique
+  quote           Quote?           @relation(fields: [quoteId], references: [id])
+  status          SalesOrderStatus @default(CONFIRMED)
+  orderDate       DateTime         @default(now())
+  warehouseId     String
+  warehouse       Warehouse        @relation(fields: [warehouseId], references: [id])
+  totalHtCentsCache  Int           @default(0)
+  totalTvaCentsCache Int           @default(0)
+  totalTtcCentsCache Int           @default(0)
+  cancelledAt     DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  lines           SalesOrderLine[]
+  deliveries      Delivery[]
+  invoices        Invoice[]
+  projects        Project[]
+}
+
+model SalesOrderLine {
+  id                 String       @id @default(cuid())
+  orderId            String
+  order              SalesOrder   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId          String
+  description        String
+  quantity           Int
+  unitPriceCents     Int
+  discountBp         Int          @default(0)
+  taxRateBp          Int
+  position           Int
+  // Suivi ligne par ligne (dérivé des lignes de livraison / facture)
+  qtyDeliveredCache  Int          @default(0)
+  qtyInvoicedCache   Int          @default(0)
+  reservations       StockReservation[]
+  deliveryLines      DeliveryLine[]
+  invoiceLines       InvoiceLine[]
+}
+
+// =============================================================================
+// STOCK
+// =============================================================================
+// Le stock fonctionne en « partie double » comme la comptabilité :
+// chaque mouvement va d'un emplacement source vers un emplacement destination.
+// Emplacements virtuels : FOURNISSEURS, CLIENTS, AJUSTEMENTS (inventaire).
+// Stock d'un emplacement interne = Σ entrées − Σ sorties.
+
+model Warehouse {
+  id          String       @id @default(cuid())
+  code        String       @unique // NICE, CANNES
+  name        String
+  address     String?
+  locations   Location[]
+  salesOrders SalesOrder[]
+  deliveries  Delivery[]
+  receipts    Receipt[]
+  inventories InventoryCount[]
+  purchaseOrders PurchaseOrder[]
+}
+
+enum LocationKind {
+  INTERNAL // bac réel dans un entrepôt
+  SUPPLIER // virtuel
+  CUSTOMER // virtuel
+  ADJUSTMENT // virtuel (écarts d'inventaire, casse)
+}
+
+model Location {
+  id          String       @id @default(cuid())
+  code        String       @unique // NICE-A-02-3 (allée A, étagère 02, niveau 3)
+  kind        LocationKind
+  warehouseId String?
+  warehouse   Warehouse?   @relation(fields: [warehouseId], references: [id])
+  aisle       String?
+  rack        Int?
+  level       Int?
+  x           Float? // coordonnées pour l'entrepôt 3D
+  y           Float?
+  z           Float?
+  movesFrom   StockMove[]  @relation("MoveFrom")
+  movesTo     StockMove[]  @relation("MoveTo")
+  levels      StockLevel[]
+  defaultFor  Product[]
+  reservations StockReservation[]
+}
+
+enum StockMoveType {
+  IN // réception fournisseur
+  OUT // livraison client
+  TRANSFER // interne
+  ADJUSTMENT // inventaire / correction
+}
+
+model StockMove {
+  id              String        @id @default(cuid())
+  type            StockMoveType
+  productId       String
+  product         Product       @relation(fields: [productId], references: [id])
+  fromLocationId  String
+  fromLocation    Location      @relation("MoveFrom", fields: [fromLocationId], references: [id])
+  toLocationId    String
+  toLocation      Location      @relation("MoveTo", fields: [toLocationId], references: [id])
+  quantity        Int // toujours > 0, le sens est donné par from/to
+  unitCostCents   Int // coût valorisé (CUMP à la sortie, prix d'achat à l'entrée)
+  sourceType      String // "Delivery", "Receipt", "InventoryCount"...
+  sourceId        String
+  journalEntryId  String? // écriture de variation de stock associée
+  date            DateTime      @default(now())
+  createdById     String?
+
+  @@index([productId, date])
+  @@index([sourceType, sourceId])
+}
+
+// Cache du stock physique par article et emplacement.
+// Écrit UNIQUEMENT par stockService dans la même transaction que le StockMove ;
+// la page Santé vérifie qu'il est égal à Σ mouvements.
+model StockLevel {
+  productId  String
+  locationId String
+  product    Product  @relation(fields: [productId], references: [id])
+  location   Location @relation(fields: [locationId], references: [id])
+  onHand     Int      @default(0)
+
+  @@id([productId, locationId])
+}
+
+enum ReservationStatus {
+  ACTIVE
+  CONSUMED // livrée
+  RELEASED // annulation
+}
+
+model StockReservation {
+  id          String            @id @default(cuid())
+  productId   String
+  product     Product           @relation(fields: [productId], references: [id])
+  locationId  String
+  location    Location          @relation(fields: [locationId], references: [id])
+  orderLineId String
+  orderLine   SalesOrderLine    @relation(fields: [orderLineId], references: [id])
+  quantity    Int
+  status      ReservationStatus @default(ACTIVE)
+  createdAt   DateTime          @default(now())
+
+  @@index([productId, status])
+}
+
+enum PickingStatus {
+  READY
+  DONE
+  CANCELLED
+}
+
+model Delivery {
+  id            String         @id @default(cuid())
+  ref           String         @unique // BL-2026-0001
+  orderId       String
+  order         SalesOrder     @relation(fields: [orderId], references: [id])
+  partnerId     String
+  partner       Partner        @relation(fields: [partnerId], references: [id])
+  warehouseId   String
+  warehouse     Warehouse      @relation(fields: [warehouseId], references: [id])
+  status        PickingStatus  @default(READY)
+  scheduledDate DateTime
+  doneAt        DateTime?
+  backorderOfId String? // reliquat d'une livraison partielle
+  backorderOf   Delivery?      @relation("Backorder", fields: [backorderOfId], references: [id])
+  backorders    Delivery[]     @relation("Backorder")
+  createdAt     DateTime       @default(now())
+  lines         DeliveryLine[]
+}
+
+model DeliveryLine {
+  id           String         @id @default(cuid())
+  deliveryId   String
+  delivery     Delivery       @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  orderLineId  String
+  orderLine    SalesOrderLine @relation(fields: [orderLineId], references: [id])
+  productId    String
+  qtyPlanned   Int
+  qtyDone      Int            @default(0)
+}
+
+model Receipt {
+  id            String        @id @default(cuid())
+  ref           String        @unique // REC-2026-0001
+  purchaseOrderId String
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id])
+  partnerId     String
+  partner       Partner       @relation(fields: [partnerId], references: [id])
+  warehouseId   String
+  warehouse     Warehouse     @relation(fields: [warehouseId], references: [id])
+  status        PickingStatus @default(READY)
+  scheduledDate DateTime
+  doneAt        DateTime?
+  backorderOfId String?
+  backorderOf   Receipt?      @relation("ReceiptBackorder", fields: [backorderOfId], references: [id])
+  backorders    Receipt[]     @relation("ReceiptBackorder")
+  createdAt     DateTime      @default(now())
+  lines         ReceiptLine[]
+}
+
+model ReceiptLine {
+  id            String            @id @default(cuid())
+  receiptId     String
+  receipt       Receipt           @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  poLineId      String
+  poLine        PurchaseOrderLine @relation(fields: [poLineId], references: [id])
+  productId     String
+  qtyPlanned    Int
+  qtyDone       Int               @default(0)
+}
+
+enum InventoryStatus {
+  IN_PROGRESS
+  VALIDATED
+  CANCELLED
+}
+
+model InventoryCount {
+  id          String          @id @default(cuid())
+  ref         String          @unique // INV-2026-0001
+  warehouseId String
+  warehouse   Warehouse       @relation(fields: [warehouseId], references: [id])
+  status      InventoryStatus @default(IN_PROGRESS)
+  startedAt   DateTime        @default(now())
+  validatedAt DateTime?
+  lines       InventoryLine[]
+}
+
+model InventoryLine {
+  id            String         @id @default(cuid())
+  inventoryId   String
+  inventory     InventoryCount @relation(fields: [inventoryId], references: [id], onDelete: Cascade)
+  productId     String
+  locationId    String
+  expectedQty   Int // stock théorique figé au lancement
+  countedQty    Int?
+}
+
+// =============================================================================
+// ACHATS
+// =============================================================================
+
+enum ReplenishmentStatus {
+  OPEN
+  ORDERED // convertie en commande fournisseur
+  CANCELLED
+}
+
+model ReplenishmentRequest {
+  id              String              @id @default(cuid())
+  ref             String              @unique // DRA-2026-0001
+  productId       String
+  supplierId      String?
+  quantity        Int
+  isAutomatic     Boolean // créée par l'abonné stock.below_threshold
+  status          ReplenishmentStatus @default(OPEN)
+  purchaseOrderId String?
+  purchaseOrder   PurchaseOrder?      @relation(fields: [purchaseOrderId], references: [id])
+  createdAt       DateTime            @default(now())
+
+  @@index([productId, status])
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  CONFIRMED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  BILLED
+  CANCELLED
+}
+
+model PurchaseOrder {
+  id              String              @id @default(cuid())
+  ref             String              @unique // BCF-2026-0001
+  partnerId       String
+  partner         Partner             @relation(fields: [partnerId], references: [id])
+  warehouseId     String
+  warehouse       Warehouse           @relation(fields: [warehouseId], references: [id])
+  status          PurchaseOrderStatus @default(DRAFT)
+  orderDate       DateTime            @default(now())
+  expectedDate    DateTime?
+  totalHtCentsCache  Int              @default(0)
+  totalTvaCentsCache Int              @default(0)
+  totalTtcCentsCache Int              @default(0)
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  lines           PurchaseOrderLine[]
+  receipts        Receipt[]
+  supplierInvoices SupplierInvoice[]
+  replenishments  ReplenishmentRequest[]
+}
+
+model PurchaseOrderLine {
+  id                String         @id @default(cuid())
+  orderId           String
+  order             PurchaseOrder  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId         String
+  description       String
+  quantity          Int // commandée
+  unitPriceCents    Int
+  taxRateBp         Int
+  position          Int
+  qtyReceivedCache  Int            @default(0) // reçue
+  qtyBilledCache    Int            @default(0) // facturée par le fournisseur
+  receiptLines      ReceiptLine[]
+  supplierInvoiceLines SupplierInvoiceLine[]
+}
+
+// =============================================================================
+// FACTURATION
+// =============================================================================
+
+enum InvoiceStatus {
+  DRAFT
+  POSTED // comptabilisée → écriture générée, non supprimable
+  PARTIALLY_PAID
+  PAID
+  CANCELLED // uniquement via avoir total
+}
+
+model Invoice {
+  id              String        @id @default(cuid())
+  ref             String?       @unique // FAC-2026-0001, attribué à la comptabilisation (numérotation continue)
+  partnerId       String
+  partner         Partner       @relation(fields: [partnerId], references: [id])
+  orderId         String?
+  order           SalesOrder?   @relation(fields: [orderId], references: [id])
+  projectId       String? // facturation des heures
+  project         Project?      @relation(fields: [projectId], references: [id])
+  status          InvoiceStatus @default(DRAFT)
+  issueDate       DateTime?
+  dueDate         DateTime?
+  totalHtCentsCache  Int        @default(0)
+  totalTvaCentsCache Int        @default(0)
+  totalTtcCentsCache Int        @default(0)
+  amountPaidCentsCache Int      @default(0)
+  journalEntryId  String?       @unique
+  journalEntry    JournalEntry? @relation("InvoiceEntry", fields: [journalEntryId], references: [id])
+  lastReminderAt  DateTime? // relance des impayés
+  reminderCount   Int           @default(0)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  lines           InvoiceLine[]
+  creditNotes     CreditNote[]
+  allocations     PaymentAllocation[]
+
+  @@index([status, dueDate])
+}
+
+model InvoiceLine {
+  id             String          @id @default(cuid())
+  invoiceId      String
+  invoice        Invoice         @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  orderLineId    String?
+  orderLine      SalesOrderLine? @relation(fields: [orderLineId], references: [id])
+  productId      String?
+  description    String
+  quantity       Int
+  unitPriceCents Int
+  discountBp     Int             @default(0)
+  taxRateBp      Int
+  revenueAccountNumber String // 707 (marchandises) ou 706 (services)
+  position       Int
+  timesheets     Timesheet[]
+}
+
+enum CreditNoteStatus {
+  DRAFT
+  POSTED
+  REFUNDED
+}
+
+model CreditNote {
+  id              String           @id @default(cuid())
+  ref             String?          @unique // AVO-2026-0001
+  invoiceId       String
+  invoice         Invoice          @relation(fields: [invoiceId], references: [id])
+  partnerId       String
+  partner         Partner          @relation(fields: [partnerId], references: [id])
+  reason          String
+  status          CreditNoteStatus @default(DRAFT)
+  issueDate       DateTime?
+  totalHtCentsCache  Int           @default(0)
+  totalTvaCentsCache Int           @default(0)
+  totalTtcCentsCache Int           @default(0)
+  journalEntryId  String?          @unique
+  journalEntry    JournalEntry?    @relation("CreditNoteEntry", fields: [journalEntryId], references: [id])
+  createdAt       DateTime         @default(now())
+  lines           CreditNoteLine[]
+}
+
+model CreditNoteLine {
+  id             String     @id @default(cuid())
+  creditNoteId   String
+  creditNote     CreditNote @relation(fields: [creditNoteId], references: [id], onDelete: Cascade)
+  invoiceLineId  String?
+  description    String
+  quantity       Int
+  unitPriceCents Int
+  taxRateBp      Int
+  revenueAccountNumber String
+  returnToStock  Boolean    @default(false) // retour marchandise → mouvement d'entrée
+}
+
+enum SupplierInvoiceStatus {
+  DRAFT
+  POSTED
+  PARTIALLY_PAID
+  PAID
+}
+
+model SupplierInvoice {
+  id              String                @id @default(cuid())
+  ref             String                @unique // FFO-2026-0001 (référence interne)
+  supplierRef     String // n° de la facture du fournisseur
+  partnerId       String
+  partner         Partner               @relation(fields: [partnerId], references: [id])
+  purchaseOrderId String?
+  purchaseOrder   PurchaseOrder?        @relation(fields: [purchaseOrderId], references: [id])
+  status          SupplierInvoiceStatus @default(DRAFT)
+  issueDate       DateTime
+  dueDate         DateTime
+  totalHtCentsCache  Int                @default(0)
+  totalTvaCentsCache Int                @default(0)
+  totalTtcCentsCache Int                @default(0)
+  amountPaidCentsCache Int              @default(0)
+  journalEntryId  String?               @unique
+  journalEntry    JournalEntry?         @relation("SupplierInvoiceEntry", fields: [journalEntryId], references: [id])
+  createdAt       DateTime              @default(now())
+  lines           SupplierInvoiceLine[]
+  allocations     PaymentAllocation[]
+}
+
+model SupplierInvoiceLine {
+  id              String             @id @default(cuid())
+  invoiceId       String
+  invoice         SupplierInvoice    @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  poLineId        String?
+  poLine          PurchaseOrderLine? @relation(fields: [poLineId], references: [id])
+  productId       String?
+  description     String
+  quantity        Int
+  unitPriceCents  Int
+  taxRateBp       Int
+  expenseAccountNumber String @default("607")
+}
+
+enum PaymentDirection {
+  INBOUND // encaissement client
+  OUTBOUND // décaissement (fournisseur, salaires)
+}
+
+enum PaymentMethod {
+  BANK_TRANSFER
+  CARD
+  CHECK
+  CASH
+}
+
+model Payment {
+  id             String           @id @default(cuid())
+  ref            String           @unique // PAI-2026-0001
+  direction      PaymentDirection
+  method         PaymentMethod
+  partnerId      String?
+  partner        Partner?         @relation(fields: [partnerId], references: [id])
+  employeeId     String? // paiement de salaire
+  amountCents    Int
+  date           DateTime
+  label          String
+  journalEntryId String?          @unique
+  journalEntry   JournalEntry?    @relation("PaymentEntry", fields: [journalEntryId], references: [id])
+  createdAt      DateTime         @default(now())
+  allocations    PaymentAllocation[]
+}
+
+// Un paiement peut solder une ou plusieurs pièces (paiements partiels possibles).
+model PaymentAllocation {
+  id                String           @id @default(cuid())
+  paymentId         String
+  payment           Payment          @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  invoiceId         String?
+  invoice           Invoice?         @relation(fields: [invoiceId], references: [id])
+  supplierInvoiceId String?
+  supplierInvoice   SupplierInvoice? @relation(fields: [supplierInvoiceId], references: [id])
+  payslipId         String?
+  payslip           Payslip?         @relation(fields: [payslipId], references: [id])
+  amountCents       Int
+}
+
+// =============================================================================
+// COMPTABILITÉ (PCG simplifié)
+// =============================================================================
+
+enum AccountType {
+  ASSET // actif (classes 2, 3, 41x débiteur, 5)
+  LIABILITY // passif (40x, 42x, 43x, 445x)
+  EQUITY // capitaux (classe 1)
+  INCOME // produits (classe 7)
+  EXPENSE // charges (classe 6)
+}
+
+model Account {
+  id           String             @id @default(cuid())
+  number       String             @unique // "411", "411CLI0001", "44571"...
+  name         String
+  type         AccountType
+  parentNumber String? // compte collectif (ex. "411" pour un 411 auxiliaire)
+  reconcilable Boolean            @default(false) // lettrable (411, 401, 421)
+  isActive     Boolean            @default(true)
+  lines        JournalEntryLine[]
+  customerOf   Partner?           @relation("PartnerCustomerAccount")
+  supplierOf   Partner?           @relation("PartnerSupplierAccount")
+}
+
+model Journal {
+  id      String         @id @default(cuid())
+  code    String         @unique // VE, AC, BQ, OD
+  name    String
+  entries JournalEntry[]
+}
+
+model JournalEntry {
+  id             String             @id @default(cuid())
+  ref            String             @unique // ECR-2026-0001
+  journalId      String
+  journal        Journal            @relation(fields: [journalId], references: [id])
+  date           DateTime
+  label          String
+  sourceType     String? // "Invoice", "Payment", "Delivery", "Payslip", "Manual"...
+  sourceId       String?
+  reversalOfId   String?            @unique // écriture d'extourne
+  reversalOf     JournalEntry?      @relation("Reversal", fields: [reversalOfId], references: [id])
+  reversedBy     JournalEntry?      @relation("Reversal")
+  createdById    String?
+  createdAt      DateTime           @default(now())
+  lines          JournalEntryLine[]
+  invoice        Invoice?           @relation("InvoiceEntry")
+  creditNote     CreditNote?        @relation("CreditNoteEntry")
+  supplierInvoice SupplierInvoice?  @relation("SupplierInvoiceEntry")
+  payment        Payment?           @relation("PaymentEntry")
+  payslip        Payslip?           @relation("PayslipEntry")
+  vatDeclaration VatDeclaration?    @relation("VatEntry")
+
+  @@index([journalId, date])
+  @@index([sourceType, sourceId])
+}
+
+model JournalEntryLine {
+  id               String          @id @default(cuid())
+  entryId          String
+  entry            JournalEntry    @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  accountId        String
+  account          Account         @relation(fields: [accountId], references: [id])
+  partnerId        String?
+  partner          Partner?        @relation(fields: [partnerId], references: [id])
+  label            String
+  debitCents       Int             @default(0)
+  creditCents      Int             @default(0)
+  reconciliationId String?
+  reconciliation   Reconciliation? @relation(fields: [reconciliationId], references: [id])
+
+  @@index([accountId])
+  @@index([partnerId])
+  @@index([reconciliationId])
+}
+
+// Lettrage : regroupe des lignes dont Σ débit = Σ crédit sur un compte lettrable.
+model Reconciliation {
+  id        String             @id @default(cuid())
+  code      String // lettre affichée : A, B, ..., AA
+  accountId String
+  createdAt DateTime           @default(now())
+  lines     JournalEntryLine[]
+}
+
+enum VatDeclarationStatus {
+  DRAFT
+  POSTED
+}
+
+model VatDeclaration {
+  id                  String               @id @default(cuid())
+  ref                 String               @unique // TVA-2026-0001
+  periodStart         DateTime
+  periodEnd           DateTime
+  collectedCents      Int // 44571
+  deductibleCents     Int // 44566
+  netDueCents         Int // > 0 : à payer (44551) ; < 0 : crédit (44567)
+  status              VatDeclarationStatus @default(DRAFT)
+  journalEntryId      String?              @unique
+  journalEntry        JournalEntry?        @relation("VatEntry", fields: [journalEntryId], references: [id])
+  createdAt           DateTime             @default(now())
+}
+
+// =============================================================================
+// RH
+// =============================================================================
+
+model Department {
+  id        String       @id @default(cuid())
+  name      String       @unique
+  employees Employee[]
+}
+
+enum ContractType {
+  CDI
+  CDD
+  APPRENTICESHIP
+  INTERNSHIP
+}
+
+model Employee {
+  id                 String        @id @default(cuid())
+  firstName          String
+  lastName           String
+  email              String        @unique
+  jobTitle           String
+  departmentId       String
+  department         Department    @relation(fields: [departmentId], references: [id])
+  managerId          String?
+  manager            Employee?     @relation("Management", fields: [managerId], references: [id])
+  reports            Employee[]    @relation("Management")
+  hireDate           DateTime
+  contractType       ContractType
+  monthlyGrossCents  Int
+  weeklyHours        Int           @default(35)
+  // Coût horaire = (brut × (1 + taux patronal)) / (heures hebdo × 52 / 12).
+  // Calculé par hrService et figé dans chaque Timesheet.
+  isActive           Boolean       @default(true)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  user               User?
+  leaveRequests      LeaveRequest[] @relation("LeaveEmployee")
+  leavesToApprove    LeaveRequest[] @relation("LeaveApprover")
+  leaveAllocations   LeaveAllocation[]
+  payslips           Payslip[]
+  tasks              Task[]
+  timesheets         Timesheet[]
+}
+
+enum LeaveType {
+  PAID_LEAVE // congés payés
+  RTT
+  SICK // maladie
+  UNPAID // sans solde
+}
+
+enum LeaveStatus {
+  PENDING // en attente du manager
+  APPROVED
+  REFUSED
+  CANCELLED
+}
+
+// Droits acquis par employé, type et année ; le solde = acquis − Σ congés approuvés.
+model LeaveAllocation {
+  id         String    @id @default(cuid())
+  employeeId String
+  employee   Employee  @relation(fields: [employeeId], references: [id])
+  type       LeaveType
+  year       Int
+  days       Int
+
+  @@unique([employeeId, type, year])
+}
+
+model LeaveRequest {
+  id          String      @id @default(cuid())
+  employeeId  String
+  employee    Employee    @relation("LeaveEmployee", fields: [employeeId], references: [id])
+  type        LeaveType
+  startDate   DateTime
+  endDate     DateTime
+  days        Int // jours ouvrés calculés par hrService
+  reason      String?
+  status      LeaveStatus @default(PENDING)
+  approverId  String?
+  approver    Employee?   @relation("LeaveApprover", fields: [approverId], references: [id])
+  decidedAt   DateTime?
+  createdAt   DateTime    @default(now())
+
+  @@index([employeeId, status])
+}
+
+enum PayslipStatus {
+  DRAFT
+  POSTED // écriture de paie générée
+  PAID
+}
+
+model Payslip {
+  id                     String        @id @default(cuid())
+  ref                    String        @unique // BUL-2026-0001
+  employeeId             String
+  employee               Employee      @relation(fields: [employeeId], references: [id])
+  periodYear             Int
+  periodMonth            Int
+  grossCents             Int
+  employeeContribCents   Int
+  employerContribCents   Int
+  netCents               Int
+  employerCostCents      Int
+  status                 PayslipStatus @default(DRAFT)
+  journalEntryId         String?       @unique
+  journalEntry           JournalEntry? @relation("PayslipEntry", fields: [journalEntryId], references: [id])
+  createdAt              DateTime      @default(now())
+  allocations            PaymentAllocation[]
+
+  @@unique([employeeId, periodYear, periodMonth])
+}
+
+// =============================================================================
+// PROJETS
+// =============================================================================
+
+enum ProjectStatus {
+  ACTIVE
+  ON_HOLD
+  DONE
+  CANCELLED
+}
+
+model Project {
+  id              String        @id @default(cuid())
+  ref             String        @unique // PRJ-2026-0001
+  name            String
+  partnerId       String
+  partner         Partner       @relation(fields: [partnerId], references: [id])
+  orderId         String?
+  order           SalesOrder?   @relation(fields: [orderId], references: [id])
+  serviceProductId String? // article de service → tarif horaire facturé
+  budgetCents     Int
+  hourlyRateCents Int // prix de vente HT de l'heure
+  status          ProjectStatus @default(ACTIVE)
+  startDate       DateTime      @default(now())
+  endDate         DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  tasks           Task[]
+  timesheets      Timesheet[]
+  invoices        Invoice[]
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  REVIEW
+  DONE
+}
+
+model Task {
+  id              String      @id @default(cuid())
+  projectId       String
+  project         Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title           String
+  description     String?
+  status          TaskStatus  @default(TODO)
+  position        Int         @default(0)
+  assigneeId      String?
+  assignee        Employee?   @relation(fields: [assigneeId], references: [id])
+  estimateMinutes Int         @default(0)
+  dueDate         DateTime?
+  createdAt       DateTime    @default(now())
+  timesheets      Timesheet[]
+}
+
+model Timesheet {
+  id                String       @id @default(cuid())
+  employeeId        String
+  employee          Employee     @relation(fields: [employeeId], references: [id])
+  projectId         String
+  project           Project      @relation(fields: [projectId], references: [id])
+  taskId            String?
+  task              Task?        @relation(fields: [taskId], references: [id])
+  date              DateTime
+  minutes           Int
+  description       String?
+  billable          Boolean      @default(true)
+  hourlyCostCents   Int // coût horaire figé au moment de la saisie
+  invoiceLineId     String? // renseigné quand l'heure est facturée
+  invoiceLine       InvoiceLine? @relation(fields: [invoiceLineId], references: [id])
+  createdAt         DateTime     @default(now())
+
+  @@index([projectId, date])
+  @@index([employeeId, date])
+}
+
+// =============================================================================
+// ATLAS ACADEMY
+// =============================================================================
+// Le contenu (articles, tutoriels, quiz, glossaire) vit dans /content/academy (MDX).
+// La base ne stocke que la PROGRESSION des utilisateurs.
+
+enum TutorialStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+model AcademyProgress {
+  id            String         @id @default(cuid())
+  userId        String
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tutorialSlug  String
+  module        String
+  status        TutorialStatus @default(NOT_STARTED)
+  currentStep   Int            @default(0)
+  startedAt     DateTime?
+  stepStartedAt DateTime? // les événements postérieurs valident l'étape en cours
+  completedAt   DateTime?
+
+  @@unique([userId, tutorialSlug])
+}
+
+model QuizAttempt {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  quizSlug  String
+  score     Int
+  maxScore  Int
+  answers   Json
+  createdAt DateTime @default(now())
+
+  @@index([userId, quizSlug])
+}
+
+model UserBadge {
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  badgeSlug String // définitions des badges dans le contenu Academy
+  earnedAt  DateTime @default(now())
+
+  @@id([userId, badgeSlug])
+}
