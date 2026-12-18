@@ -11,7 +11,21 @@ import path from "node:path";
 
 export const DEFAULT_SQLITE_URL = "file:./prisma/dev.db";
 
+/**
+ * URL de la base à utiliser. Les intégrations Vercel (Neon, Prisma Postgres…) ne nomment pas
+ * toutes leur variable de la même façon : on prend la première URL PostgreSQL directe trouvée.
+ */
 export function databaseUrl(): string {
+  const candidates = [process.env.DATABASE_URL, process.env.POSTGRES_URL, process.env.DATABASE_URL_UNPOOLED];
+  const postgres = candidates.find((u): u is string => !!u && isPostgresUrl(u));
+  if (postgres) return postgres;
+  if (process.env.VERCEL) {
+    // En ligne, SQLite ne peut pas fonctionner (disque non persistant) : on s'arrête avec une explication.
+    throw new Error(
+      "Aucune base PostgreSQL trouvée. Dans Vercel : Storage → ajoutez une base (Prisma Postgres ou Neon) " +
+        "et connectez-la au projet, puis redéployez.",
+    );
+  }
   return process.env.DATABASE_URL ?? DEFAULT_SQLITE_URL;
 }
 
