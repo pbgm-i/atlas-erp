@@ -48,6 +48,19 @@ npm run check       # lint + types + tests : doit passer avant chaque fin de pha
 npm run reset-demo
 ```
 
+## Repères techniques (phase 1)
+
+- Écriture métier : `runInTransaction(ctx, async (uow) => …)` (`src/server/core/uow.ts`). `uow.emit` / `uow.audit` / `uow.link` / `uow.nextRef`.
+- Nouvel événement : l'ajouter dans `src/server/events/types.ts` (charge utile + libellé) ; abonnés dans `src/server/events/subscribers/index.ts`.
+- Server Action : `runAction((ctx) => service(ctx, input), { revalidate, message })` (`src/server/actions/run-action.ts`) → renvoie `ActionResult`.
+- Permissions : matrice dans `src/lib/permissions.ts` ; vérifiée côté serveur par `assertCan` (services) et `requirePermission` (pages).
+- Navigation : `src/lib/navigation.ts`. Passer `available: true` quand un module est réellement construit (jamais de page vide).
+- Composants UI style shadcn écrits à la main dans `src/components/ui` (le registre shadcn n'est pas joignable depuis l'environnement cloud).
+- ESLint interdit aux composants d'importer services / base / requêtes (sauf `import type`).
+- Scripts hors Next.js : `node --conditions=react-server --import tsx …` (à cause de `server-only`).
+- Tests : Vitest sur `tests/.tmp/test.db` (vidée avant chaque test) ; Playwright sur un serveur dédié (port 3100, `tests/.tmp/e2e.db`, dossier `.next-e2e`). Chromium : `npx playwright install chromium` ou variable `PLAYWRIGHT_CHROMIUM_EXECUTABLE`.
+- Prisma refuse `migrate reset` lancé par un agent IA : ne pas contourner. `npm run reset-demo` est à lancer par l'utilisateur ; les tests suppriment seulement leurs fichiers de base jetables.
+
 ## Méthode de travail
 
 - Phase par phase (voir le tableau §11 de la spécification). En fin de phase : `npm run check`, corrections, commit, résumé court.
@@ -59,8 +72,8 @@ npm run reset-demo
 
 | Phase | Statut |
 |---|---|
-| 0. Plan | ✅ rédigé (`docs/phase0/`), **en attente de validation** |
-| 1. Socle | à faire |
+| 0. Plan | ✅ validé (`docs/phase0/`) |
+| 1. Socle | ✅ terminé : auth + rôles, layout, Ctrl+K (pages + actions), mode sombre, séquences, bus d'événements, audit, DocumentLink, notifications, paramètres (société, utilisateurs, séquences, audit), profil |
 | 2. Tiers, catalogue, CRM, ventes | à faire |
 | 3. Stock & achats | à faire |
 | 4. Facturation & comptabilité | à faire |

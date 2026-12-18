@@ -3,7 +3,7 @@
 > Un ERP inspiré d'Odoo, entièrement connecté, avec son mode d'emploi interactif en 3D intégré.
 > Projet étudiant — BUT GEA (Gestion des Entreprises et des Administrations).
 
-⚠️ **Projet en cours de conception (phase 0 : plan).** Les commandes ci-dessous fonctionneront à partir de la phase 1 ; ce README sera complété à chaque phase.
+🚧 **Projet en cours de construction.** Phase 1 (socle) terminée : connexion par rôle, navigation, recherche Ctrl+K, mode sombre, utilisateurs et rôles, fiche société, numérotation, journal d'audit, notifications. Les modules métier arrivent aux phases suivantes ; ce README est complété à chaque phase.
 
 ## Pourquoi ce projet
 
@@ -26,9 +26,9 @@ En cours, nous avons utilisé l'ERP Odoo. Il est puissant mais difficile à pren
 
 Tableau de bord · CRM · Ventes · Stock (avec entrepôt 3D) · Achats · Facturation · Comptabilité (PCG simplifié) · RH · Projets · Paramètres · Atlas Academy.
 
-## Installation (à partir de la phase 1)
+## Installation
 
-Prérequis : Node.js 20 LTS ou plus récent.
+Prérequis : Node.js 20.9 ou plus récent (22 LTS conseillé). Aucune base de données à installer : Atlas utilise SQLite (un simple fichier, `prisma/dev.db`).
 
 ```
 npm install
@@ -36,12 +36,25 @@ npm run setup       # crée la base, applique les migrations, charge les donnée
 npm run dev         # http://localhost:3000
 ```
 
-Autres commandes : `npm run test`, `npm run test:e2e`, `npm run check`, `npm run reset-demo`.
+| Commande | Rôle |
+|---|---|
+| `npm run test` | tests unitaires des services (Vitest, base de test séparée) |
+| `npm run test:e2e` | tests de bout en bout (Playwright, serveur et base dédiés). La première fois : `npx playwright install chromium` |
+| `npm run check` | lint + vérification des types + tests unitaires |
+| `npm run reset-demo` | efface la base et recharge les données de démonstration |
 
 ## Identifiants de démonstration
 
 Société fictive : **Riviera Équipements SAS** (matériel de sport nautique et entretien, Côte d'Azur).
 Un compte par rôle, mot de passe `demo1234` : `admin@atlas.demo`, `dirigeant@atlas.demo`, `commercial@atlas.demo`, `magasinier@atlas.demo`, `acheteur@atlas.demo`, `comptable@atlas.demo`, `rh@atlas.demo`, `projets@atlas.demo`.
+
+## Raccourcis clavier
+
+| Raccourci | Action |
+|---|---|
+| `Ctrl+K` (`⌘K` sur Mac) | recherche universelle : pages et actions |
+| `Ctrl+S` | enregistrer le formulaire en cours |
+| `N` | nouvel enregistrement (sur les listes) |
 
 ## Architecture (résumé)
 
