@@ -11,7 +11,7 @@ Spécification complète : `PROMPT_ATLAS_ERP.md` (fournie par l'utilisateur). Pl
 
 ## Stack (ne pas changer sans accord)
 
-Next.js 16 (App Router, Server Actions) · TypeScript strict, pas de `any` · Prisma 7 + SQLite (adaptateur better-sqlite3) · Zod 4 · Tailwind 4 + shadcn/ui + Lucide · react-hook-form · TanStack Table · Recharts · React Three Fiber + drei · Framer Motion · @react-pdf/renderer · Vitest + Playwright · ESLint + Prettier.
+Next.js 16 (App Router, Server Actions) · TypeScript strict, pas de `any` · Prisma 7 + SQLite en local (adaptateur better-sqlite3) / PostgreSQL en ligne (adaptateur pg) · Zod 4 · Tailwind 4 + shadcn/ui + Lucide · react-hook-form · TanStack Table · Recharts · React Three Fiber + drei · Framer Motion · @react-pdf/renderer · Vitest + Playwright · ESLint + Prettier.
 
 ## Architecture (à respecter strictement)
 
@@ -24,7 +24,7 @@ Next.js 16 (App Router, Server Actions) · TypeScript strict, pas de `any` · Pr
 - **Aperçu d'impact** : chaque action importante a sa fonction `preview…()` qui réutilise **le même calcul** que l'action (plan d'opérations), sans écrire.
 - Documents comptabilisés : **jamais supprimés**. Annulation par avoir ou écriture d'extourne. Toute écriture doit être équilibrée, sinon la transaction échoue.
 - Références lisibles via `Sequence` : `DEV, CMD, BL, FAC, AVO, BCF, REC, PAI, ECR, PRJ, DRA, INV, FFO, BUL, TVA` + `-AAAA-NNNN`. Le numéro `FAC` est attribué à la comptabilisation.
-- Pour passer à PostgreSQL : changer `provider` dans `prisma/schema.prisma` et l'adaptateur dans `src/server/db.ts` (seul fichier concerné).
+- Base choisie automatiquement selon `DATABASE_URL` (`prisma/database-target.ts`) : SQLite en local (par défaut), PostgreSQL si l'URL commence par `postgres://` (déploiement Vercel + Neon). Le schéma de référence reste `prisma/schema.prisma` ; la variante PostgreSQL est générée (`prisma/postgres/`, non versionnée). En ligne, la structure est appliquée par `prisma db push` (pas de migrations) : éviter les changements destructifs de schéma sans prévenir.
 
 ## Conventions
 
@@ -60,6 +60,10 @@ npm run reset-demo
 - Scripts hors Next.js : `node --conditions=react-server --import tsx …` (à cause de `server-only`).
 - Tests : Vitest sur `tests/.tmp/test.db` (vidée avant chaque test) ; Playwright sur un serveur dédié (port 3100, `tests/.tmp/e2e.db`, dossier `.next-e2e`). Chromium : `npx playwright install chromium` ou variable `PLAYWRIGHT_CHROMIUM_EXECUTABLE`.
 - Prisma refuse `migrate reset` lancé par un agent IA : ne pas contourner. `npm run reset-demo` est à lancer par l'utilisateur ; les tests suppriment seulement leurs fichiers de base jetables.
+
+## Déploiement en ligne
+
+Vercel (projet importé depuis GitHub `pbgm-i/atlas-erp`) + base Neon. `vercel.json` lance `npm run vercel-build` = `scripts/setup.ts` (structure + données de démo si la base est vide) puis `next build`. Chaque push sur `main` redéploie. Les données en ligne sont conservées entre deux déploiements.
 
 ## Méthode de travail
 

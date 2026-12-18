@@ -48,6 +48,16 @@ npm run dev         # http://localhost:3000
 Société fictive : **Riviera Équipements SAS** (matériel de sport nautique et entretien, Côte d'Azur).
 Un compte par rôle, mot de passe `demo1234` : `admin@atlas.demo`, `dirigeant@atlas.demo`, `commercial@atlas.demo`, `magasinier@atlas.demo`, `acheteur@atlas.demo`, `comptable@atlas.demo`, `rh@atlas.demo`, `projets@atlas.demo`.
 
+## Mise en ligne (Vercel + Neon)
+
+En local, Atlas utilise SQLite. En ligne, il bascule automatiquement sur PostgreSQL dès que la variable `DATABASE_URL` commence par `postgres://`.
+
+1. Sur vercel.com : **Add New → Project**, importer le dépôt GitHub `atlas-erp`, puis **Deploy** (le premier déploiement échoue tant qu'il n'y a pas de base : c'est normal).
+2. Dans le projet Vercel : **Storage → Create Database → Neon** (offre gratuite), le connecter au projet. Vercel ajoute `DATABASE_URL` tout seul.
+3. **Deployments → ⋯ → Redeploy**. Le déploiement crée les tables et charge les données de démonstration.
+
+Chaque envoi sur la branche `main` redéploie le site ; les données en ligne sont conservées.
+
 ## Raccourcis clavier
 
 | Raccourci | Action |

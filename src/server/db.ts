@@ -1,18 +1,26 @@
 import "server-only";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
+import { databaseUrl, isPostgresUrl } from "../../prisma/database-target";
 
 /**
  * Client Prisma unique de l'application.
- * Pour passer à PostgreSQL : changer `provider` dans prisma/schema.prisma
- * et remplacer l'adaptateur ci-dessous par `@prisma/adapter-pg` (seul endroit à modifier).
+ * La base est choisie selon DATABASE_URL : SQLite en local (fichier prisma/dev.db),
+ * PostgreSQL en ligne (Vercel + Neon). Le code métier est identique dans les deux cas.
  */
-const url = process.env.DATABASE_URL ?? "file:./prisma/dev.db";
+const url = databaseUrl();
+
+function createClient(): PrismaClient {
+  const adapter = isPostgresUrl(url)
+    ? new PrismaPg({ connectionString: url })
+    : new PrismaBetterSqlite3({ url });
+  return new PrismaClient({ adapter });
+}
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
-export const prisma: PrismaClient =
-  globalForPrisma.prisma ?? new PrismaClient({ adapter: new PrismaBetterSqlite3({ url }) });
+export const prisma: PrismaClient = globalForPrisma.prisma ?? createClient();
 
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
 

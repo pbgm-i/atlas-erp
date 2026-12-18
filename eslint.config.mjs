@@ -6,7 +6,7 @@ const config = [
   ...nextTs,
   {
     ignores: [
-      ".next-e2e/**",
+      ".next-*/**",
       "tests/.tmp/**",
       ".next/**",
       "node_modules/**",

@@ -6,6 +6,7 @@
  */
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { databaseUrl, isPostgresUrl } from "../prisma/database-target";
 
 const root = path.resolve(import.meta.dirname, "..");
 const reset = process.argv.includes("--reset");
@@ -20,7 +21,16 @@ function run(label: string, args: string[]) {
   }
 }
 
-if (reset) {
+if (isPostgresUrl(databaseUrl())) {
+  // En ligne (PostgreSQL / Neon) : la structure est synchronisée depuis le schéma.
+  // Les données existantes sont conservées d'un déploiement à l'autre.
+  run(reset ? "Remise à zéro de la base PostgreSQL" : "Synchronisation de la structure PostgreSQL", [
+    prismaCli,
+    "db",
+    "push",
+    ...(reset ? ["--force-reset"] : []),
+  ]);
+} else if (reset) {
   run("Remise à zéro de la base", [prismaCli, "migrate", "reset", "--force"]);
 } else {
   run("Application des migrations", [prismaCli, "migrate", "deploy"]);
